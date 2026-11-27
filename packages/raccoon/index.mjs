@@ -390,6 +390,13 @@ async function currentAuth(client, auth, force = false) {
 // ---- Models catalog ---------------------------------------------------------
 
 let catalogCache = { origin: "", models: null, at: 0 }
+// Why the last upstream read failed, for the CLI and the panel to say out loud
+// instead of quietly serving the defaults.
+let catalogLastError = ""
+
+function seedConfigModels() {
+  return process.env.MAGPIE_RACCOON_SEED_MODELS !== "0"
+}
 
 function numOf(v) {
   const n = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v.trim()) : NaN
@@ -452,8 +459,12 @@ async function fetchLiveModels(token) {
   if (catalogCache.models && catalogCache.origin === base && Date.now() - catalogCache.at < CATALOG_TTL_MS) {
     return catalogCache.models
   }
-  const headers = { Accept: "application/json" }
-  if (token) headers.Authorization = "Bearer " + stripBearer(token)
+  // The catalog answers 401 authorization_empty_error when the token didn't
+  // reach it, and a list read that way is not the account's plan: ask as the
+  // desktop client does, and let the caller fail over to the defaults rather
+  // than trusting a fallback nobody verified.
+  if (!stripBearer(token)) throw new Error("no token to read the model catalog with")
+  const headers = { Accept: "application/json", ...desktopHeaders(), Authorization: "Bearer " + stripBearer(token) }
   const res = await fetch(`${base}/model_catalog`, {
     headers,
     signal: AbortSignal.timeout(10_000),
@@ -1325,7 +1336,11 @@ export const RaccoonAuthPlugin = async ({ client }) => {
         npm: NPM,
         api: llmBase(),
         ...was,
-        models: { ...configModels(), ...(was.models ?? {}) },
+        // The names here are a guess at the vendor's list, not the account's
+        // plan. The live catalog fills them in below; this is only what shows
+        // before an account's own list has been read, and it is marked as such
+        // so nothing routes by it. MAGPIE_RACCOON_SEED_MODELS=0 turns it off.
+        ...(seedConfigModels() ? { models: { ...configModels(), ...(was.models ?? {}) } } : {}),
       }
     },
     provider: {
@@ -1337,10 +1352,19 @@ export const RaccoonAuthPlugin = async ({ client }) => {
             const { a } = await currentAuth(client, auth)
             token = a.access
           }
+          // No signed-in account means no upstream list to read: serve the
+          // defaults for display only, marked so magpie never routes by them.
+          if (!stripBearer(token)) {
+            const given = provider.models && Object.keys(provider.models).length ? provider.models : configModels()
+            return fellBack(given)
+          }
           const ms = await fetchLiveModels(token)
           if (!ms.length) return fellBack(provider.models)
+          // What the vendor lists right now is the account's plan: magpie
+          // routes by exactly this, defaults included, nothing merged in.
           return Object.fromEntries(ms.map((m) => [m.id, runtimeModel(provider, m)]))
-        } catch {
+        } catch (e) {
+          catalogLastError = String(e?.message || e)
           // the defaults aren't this account's list: magpie keeps the one
           // it read last, or takes the account to serve every model
           return fellBack(provider.models)
@@ -1531,6 +1555,7 @@ export const _internal = {
   extractDisplayName,
   parseCatalog,
   FALLBACK_MODELS,
+  catalogError: () => catalogLastError,
   parseCallbackInput,
   rewriteSseModel,
   beijingTodayKey,

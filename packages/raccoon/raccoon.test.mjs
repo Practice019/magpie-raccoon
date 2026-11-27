@@ -1727,6 +1727,39 @@ test("a model list the vendor refused is marked fallen back", async () => {
   expect(got[Symbol.for("magpie.fellBack")]).toBe(true)
 })
 
+// A list read without the account's token is nobody's plan: the defaults must
+// not stand in for it, and nothing may be merged into what the vendor said.
+test("an unsigned account keeps the defaults and never calls them its plan", async () => {
+  let asked = 0
+  startServer({
+    "/api/web/llm/v2/model_catalog": () => {
+      asked += 1
+      return Response.json({ data: { categories: [{ models: [{ name: "sn-only-listed-at-upstream" }] }] } })
+    },
+  })
+  const hooks = await RaccoonAuthPlugin({ client: {} })
+  const got = await hooks.provider.models({ models: {} }, { auth: undefined })
+  expect(asked).toBe(0)
+  expect(Object.keys(got)).toContain("sn-deepseek-v4-1-flash-1017")
+  expect(got[Symbol.for("magpie.fellBack")]).toBe(true)
+})
+
+test("what the vendor lists is exactly what is offered, with no defaults merged in", async () => {
+  startServer({
+    "/api/web/llm/v2/model_catalog": () =>
+      Response.json({ data: { categories: [{ models: [
+        { name: "sn-deepseek-v4-1-flash-1017", tags: ["vision"], billing_multiplier: 0.25 },
+        { name: "sn-newly-listed", tags: [], billing_multiplier: 1 },
+      ] }] } }),
+  })
+  const hooks = await RaccoonAuthPlugin({ client: {} })
+  const tok = fakeJwt({ iss: "74350b", exp: Math.floor(Date.now() / 1000) + 3600 })
+  const got = await hooks.provider.models({ models: {} }, { auth: { type: "oauth", access: tok, refresh: "r", expires: Date.now() + 3_600_000 } })
+  expect(Object.keys(got).sort()).toEqual(["raccoon-chat-ml-5-5", "sn-deepseek-v4-1-flash-1017", "sn-newly-listed"])
+  expect(got[Symbol.for("magpie.fellBack")]).toBeUndefined()
+  expect(got["sn-deepseek-v4-1-flash-1017"].limit.context).toBe(1_000_000)
+})
+
 test("a model list the vendor gave is the account's own", async () => {
   startServer({
     "/api/web/llm/v2/model_catalog": () =>
