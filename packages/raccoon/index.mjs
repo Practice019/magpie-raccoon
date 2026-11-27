@@ -12,6 +12,13 @@ import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "no
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 
+import { makeImportHook, IMPORT_FROM, IMPORT_FROMS } from "./lib/import.mjs"
+
+// 测试可注入的出网函数（CONTRACT 10-01：测试期间真网络必须失败）。
+// 插件本体一律经 doFetch() 发请求，不在各处直接调 globalThis.fetch。
+let injectedFetch = null
+const doFetch = (...args) => (typeof injectedFetch === "function" ? injectedFetch(...args) : globalThis.fetch(...args))
+
 const PROVIDER_ID = "raccoon"
 const PROVIDER_NAME = "商汤小浣熊"
 const NPM = "@ai-sdk/openai-compatible"
@@ -157,7 +164,7 @@ async function accountPhoneOf(access) {
   const hit = phoneByToken.get(token)
   if (hit && Date.now() - hit.at < PHONE_TTL_MS) return hit.phone
   try {
-    const res = await fetch(`${mainOrigin()}/api/web/auth/v1/user_info`, {
+    const res = await doFetch(`${mainOrigin()}/api/web/auth/v1/user_info`, {
       headers: { Accept: "application/json", Authorization: "Bearer " + token },
       signal: AbortSignal.timeout(15_000),
     })
@@ -204,6 +211,22 @@ function appDataDir(home, platform, env) {
   if (platform === "win32") return String(env.APPDATA ?? "").trim() || join(home, "AppData", "Roaming")
   if (platform === "darwin") return join(home, "Library", "Application Support")
   return String(env.XDG_CONFIG_HOME ?? "").trim() || join(home, ".config")
+}
+
+// 读 plugin-auth.json 里已有的 raccoon token 做导入去重（CONTRACT 12-15）。
+// 只认 raccoon / raccoon#<n>；读失败一律当没有，绝不让去重影响导入本身。
+function existingRaccoonTokens(configDir = process.env.MAGPIE_CONFIG_DIR || join(appDataDir(homedir(), process.platform, process.env), "magpie")) {
+  const set = new Set()
+  try {
+    const file = join(configDir, "plugin-auth.json")
+    const all = JSON.parse(readFileSync(file, "utf8"))
+    for (const [key, value] of Object.entries(all)) {
+      if (key !== "raccoon" && !key.startsWith("raccoon#")) continue
+      const token = String(value?.access ?? value?.refresh ?? "").trim()
+      if (token) set.add(token)
+    }
+  } catch { /* 读不到就不去重 */ }
+  return set
 }
 
 function desktopAuthCandidates(home = homedir(), platform = process.platform, env = process.env) {
@@ -261,7 +284,7 @@ const renewing = new Map()
 const renewed = new Map()
 
 async function callRefreshApi(refreshToken) {
-  const res = await fetch(`${authBase()}/refresh`, {
+  const res = await doFetch(`${authBase()}/refresh`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({ refresh_token: refreshToken }),
@@ -488,7 +511,7 @@ async function fetchLiveModels(token) {
   // than trusting a fallback nobody verified.
   if (!stripBearer(token)) throw new Error("no token to read the model catalog with")
   const headers = { Accept: "application/json", ...desktopHeaders(), Authorization: "Bearer " + stripBearer(token) }
-  const res = await fetch(`${base}/model_catalog`, {
+  const res = await doFetch(`${base}/model_catalog`, {
     headers,
     signal: AbortSignal.timeout(10_000),
   })
@@ -620,7 +643,7 @@ function rewriteSseModel(res, requestedModel, signInHeader) {
 // ---- Usage, Check-in & Onboarding -------------------------------------------
 
 async function apiGetJson(path, token, extraHeaders = {}, method = "GET") {
-  const res = await fetch(`${mainOrigin()}${path}`, {
+  const res = await doFetch(`${mainOrigin()}${path}`, {
     method,
     headers: {
       Accept: "application/json",
@@ -887,7 +910,8 @@ async function queryUsage(token, account = "") {
     const usedPts = Math.max(0, limit - dailyRemain)
     const dailySoonestAt = dailySoonestMs ? new Date(dailySoonestMs).toISOString() : null
     windows.push({
-      name: "Daily pool",
+      // 额度 · 前缀：宿主的 usage 卡片按三前缀排版（CONTRACT 4-01）。
+      name: "额度 · 每日积分池",
       used: limit > 0 ? (100 * usedPts) / limit : 0,
       display: `${usedPts} / ${limit}`,
       amount: usedPts,
@@ -900,7 +924,7 @@ async function queryUsage(token, account = "") {
   if (grantedFromBills > 0 && grantedFromBills >= avail) {
     const used = grantedFromBills - avail
     windows.push({
-      name: "Credits",
+      name: "额度 · 积分余额",
       used: (100 * used) / grantedFromBills,
       display: `${used} / ${grantedFromBills}`,
       amount: used,
@@ -1119,7 +1143,7 @@ function parseCallbackInput(raw, expectedState) {
 }
 
 async function exchangeAuthCode(code) {
-  const res = await fetch(`${authBase()}/login_with_authorization_code`, {
+  const res = await doFetch(`${authBase()}/login_with_authorization_code`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({ authorization_code: code }),
@@ -1380,7 +1404,10 @@ function turnOf(session, body) {
 
 // ---- Plugin export ----------------------------------------------------------
 
-export const RaccoonAuthPlugin = async ({ client }) => {
+export const RaccoonAuthPlugin = async ({ client, fetchImpl }) => {
+  // CONTRACT 10-01: tests hand in their own fetch; production leaves it unset
+  // and doFetch falls through to the platform's.
+  injectedFetch = typeof fetchImpl === "function" ? fetchImpl : null
   const saveAuth = async (next) => {
     try {
       await client?.auth?.set?.({ path: { id: PROVIDER_ID }, body: next })
@@ -1450,6 +1477,10 @@ export const RaccoonAuthPlugin = async ({ client }) => {
       maxConcurrency: 3,
       refreshLead: LEAD_MS,
       options: RACCOON_OPTIONS.map((o) => ({ ...o })),
+      // 「从文件导入账号…」：宿主只在这个钩子存在时才画那一行（CONTRACT 12-03）。
+      import: makeImportHook({ existing: existingRaccoonTokens, jwtExpiryMs, log: console }),
+      importFrom: IMPORT_FROM,
+      importFroms: IMPORT_FROMS,
       async refresh(auth) {
         if (auth?.type !== "oauth" || !auth.access || auth.source === "desktop") return undefined
         if (!auth.refresh) return undefined

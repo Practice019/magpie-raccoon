@@ -381,7 +381,7 @@ test("usage reports Credits window when unexpired bills account for total grante
   // the aggregate beside it, display-only
   expect(u.windows.length).toBe(2)
   expect(u.windows[0]).toMatchObject({
-    name: "Daily pool",
+    name: "额度 · 每日积分池",
     amount: 1581,
     limit: 2100,
     display: "1581 / 2100",
@@ -390,7 +390,7 @@ test("usage reports Credits window when unexpired bills account for total grante
     runsOut: 300,
   })
   expect(u.windows[1]).toMatchObject({
-    name: "Credits",
+    name: "额度 · 积分余额",
     amount: 81,
     limit: 9600,
     display: "81 / 9600",
@@ -425,7 +425,7 @@ test("usage asks for income bills so a busy account keeps its Credits window", a
   const hooks = await RaccoonAuthPlugin({ client: {} })
   const u = await hooks.auth.usage(async () => ({ type: "oauth", access: validTok, refresh: "rt1", expires: Date.now() + 3600_000 }))
   expect(u.balance).toBeUndefined()
-  expect(u.windows[0]).toMatchObject({ name: "Credits", amount: 1200, limit: 6300, display: "1200 / 6300" })
+  expect(u.windows[0]).toMatchObject({ name: "额度 · 积分余额", amount: 1200, limit: 6300, display: "1200 / 6300" })
   expect(asked).toEqual([{ type: "income", limit: 200 }])
 })
 
@@ -457,7 +457,7 @@ test("the daily pool reads used / limit like the aggregate, and a swept-late gra
   const u = await hooks.auth.usage(async () => ({ type: "oauth", access: validTok, refresh: "rt1", expires: Date.now() + 3600_000 }))
   // remaining 1,956 of 2,100: 144 used, same direction as the Credits line
   expect(u.windows[0]).toMatchObject({
-    name: "Daily pool",
+    name: "额度 · 每日积分池",
     amount: 144,
     limit: 2100,
     display: "144 / 2100",
@@ -491,7 +491,7 @@ test("a daily_points over 2,100 raises the pool's limit instead of reading negat
   const hooks = await RaccoonAuthPlugin({ client: {} })
   const u = await hooks.auth.usage(async () => ({ type: "oauth", access: validTok, refresh: "rt1", expires: Date.now() + 3600_000 }))
   expect(u.windows[0]).toMatchObject({
-    name: "Daily pool",
+    name: "额度 · 每日积分池",
     amount: 0,
     limit: 2500,
     display: "0 / 2500",
@@ -512,7 +512,7 @@ test("no daily_points in the balance keeps the card as it was (Credits only, no 
   const hooks = await RaccoonAuthPlugin({ client: {} })
   const u = await hooks.auth.usage(async () => ({ type: "oauth", access: validTok, refresh: "rt1", expires: Date.now() + 3600_000 }))
   expect(u.windows.length).toBe(1)
-  expect(u.windows[0]).toMatchObject({ name: "Credits", amount: 81, limit: 9600 })
+  expect(u.windows[0]).toMatchObject({ name: "额度 · 积分余额", amount: 81, limit: 9600 })
   expect(u.windows[0].aside).toBeUndefined()
 })
 
@@ -541,7 +541,7 @@ test("usage falls back to paged bills when the vendor refuses type=income (plugi
   const hooks = await RaccoonAuthPlugin({ client: {} })
   const u = await hooks.auth.usage(async () => ({ type: "oauth", access: validTok, refresh: "rt1", expires: Date.now() + 3600_000 }))
   expect(u.balance).toBeUndefined()
-  expect(u.windows[0]).toMatchObject({ name: "Credits", amount: 1200, limit: 6300, display: "1200 / 6300" })
+  expect(u.windows[0]).toMatchObject({ name: "额度 · 积分余额", amount: 1200, limit: 6300, display: "1200 / 6300" })
   expect(asked).toEqual([1000, 5000])
 })
 
@@ -582,7 +582,7 @@ test("setting_info's balance fills the Credits window the bills account for (plu
   // the fallback path has no daily_points: Credits stays the only window and
   // keeps its routing weight (no aside)
   expect(u.windows.length).toBe(1)
-  expect(u.windows[0]).toMatchObject({ name: "Credits", amount: 81, limit: 9600 })
+  expect(u.windows[0]).toMatchObject({ name: "额度 · 积分余额", amount: 81, limit: 9600 })
   expect(u.windows[0].aside).toBeUndefined()
 })
 
@@ -618,7 +618,7 @@ test("a grant past expire_at the balance still holds keeps the Credits window (p
   expect(u.balance).toBeUndefined()
   // d2 (expired an hour ago) is counted back; d1 is not needed and stays out
   expect(u.windows[0]).toMatchObject({
-    name: "Credits",
+    name: "额度 · 积分余额",
     amount: 277,
     limit: 9900,
     display: "277 / 9900",
@@ -679,7 +679,7 @@ test("a balance a little over every listed grant keeps the Credits window (plugi
   const hooks = await RaccoonAuthPlugin({ client: {} })
   const u = await hooks.auth.usage(async () => ({ type: "oauth", access: validTok, refresh: "rt1", expires: Date.now() + 3600_000 }))
   expect(u.balance).toBeUndefined()
-  expect(u.windows[0]).toMatchObject({ name: "Credits", amount: 0, limit: 9623, display: "0 / 9623", runsOut: 300 })
+  expect(u.windows[0]).toMatchObject({ name: "额度 · 积分余额", amount: 0, limit: 9623, display: "0 / 9623", runsOut: 300 })
 })
 
 // plugins #1030: the same reporter's income bills, as pasted (six grants,
@@ -878,6 +878,109 @@ test("checkin preserves renewed tokens, claims once, and returns done on second 
 // A card draws its check-in row only for a plugin whose auth says everything
 // the host reads: this test pins the fields officeace and quwork both carry,
 // because a plugin missing one of them shows a card that cannot check in.
+// CONTRACT 4-01: the host lays the card out by these three prefixes; a bare
+// name ("Daily pool", "Credits") is a window the card cannot place.
+test("every usage window opens with 额度 · / 停用 · / 说明 · ", async () => {
+  const tok = fakeJwt({ iss: "74350b", exp: Math.floor(Date.now() / 1000) + 3600 })
+  const bills = [
+    { bill_id: "a", biz_type: "daily_grant", event_name: "每日积分发放", points: 300,
+      created_at: new Date().toISOString(), expire_at: new Date(Date.now() + 86400_000).toISOString() },
+  ]
+  startServer({
+    "GET /api/web/points/v1/balance": () =>
+      Response.json({ code: 0, data: { available_points: 900, daily_points: 600 } }),
+    "GET /api/web/points/v1/bills": () => Response.json({ code: 0, data: { items: bills } }),
+    "GET /api/web/office/v3/setting_info": () => Response.json({ code: 0, data: { available_points: 900 } }),
+    "GET /api/web/auth/v1/entitlement_info": () => Response.json({ code: 0, data: {} }),
+  })
+  const hooks = await RaccoonAuthPlugin({ client: {} })
+  const u = await hooks.auth.usage(async () => ({ type: "oauth", access: tok, refresh: "r", expires: Date.now() + 3_600_000 }))
+  expect(u.windows.length).toBeGreaterThan(0)
+  for (const w of u.windows) {
+    const name = String(w.name ?? "")
+    expect(name.startsWith("额度 · ") || name.startsWith("停用 · ") || name.startsWith("说明 · ")).toBe(true)
+  }
+})
+
+// CONTRACT 12-03: the host draws 「从文件导入账号…」 only when auth.import exists,
+// and says what to pick only when auth.importFrom is beside it.
+// CONTRACT 10-01: a test hands in its own fetch, and the real network must be
+// unreachable — pointing at a port nothing listens on makes that a fact.
+test("an injected fetch carries every request, so a test never needs the network", async () => {
+  const tok = fakeJwt({ iss: "74350b", exp: Math.floor(Date.now() / 1000) + 3600 })
+  const seen = []
+  const fetchImpl = async (url) => {
+    seen.push(String(url))
+    if (String(url).includes("/model_catalog")) {
+      return Response.json({ data: { categories: [{ models: [{ name: "sn-from-injected", tags: [] }] }] } })
+    }
+    return new Response("unexpected", { status: 599 })
+  }
+  const hooks = await RaccoonAuthPlugin({ client: {}, fetchImpl })
+  const got = await hooks.provider.models({ models: {} }, { auth: { type: "oauth", access: tok, refresh: "r", expires: Date.now() + 3_600_000 } })
+  expect(seen.some((u) => u.includes("/model_catalog"))).toBe(true)
+  expect(Object.keys(got)).toContain("sn-from-injected")
+  expect(got[Symbol.for("magpie.fellBack")]).toBeUndefined()
+})
+
+test("the card offers both buttons: another sign-in, and a file to import", async () => {
+  const hooks = await RaccoonAuthPlugin({ client: {} })
+  expect(Array.isArray(hooks.auth.methods)).toBe(true)
+  expect(hooks.auth.methods.some((m) => m.type === "oauth")).toBe(true)
+  expect(hooks.auth.import).toBeTypeOf("function")
+  expect(String(hooks.auth.importFrom).length).toBeLessThanOrEqual(300)
+})
+
+// CONTRACT 12-06 / 12-10: the plugin returns the URL and lets the host open it
+// (it must not spawn a browser itself), and one way in must work with no
+// browser at all — a headless server has none.
+test("sign-in hands the URL to the host, and one way in needs no browser", async () => {
+  const hooks = await RaccoonAuthPlugin({ client: {} })
+  const labels = hooks.auth.methods.map((m) => String(m.label ?? ""))
+  // 至少一条与本机客户端/浏览器无关（手动粘贴回调或 token）
+  expect(labels.some((l) => l.includes("粘贴"))).toBe(true)
+  // 每条 oauth 方式都只声明方法，自己不开浏览器
+  for (const m of hooks.auth.methods) {
+    if (m.type !== "oauth") continue
+    expect(typeof m.authorize).toBe("function")
+    const r = await m.authorize({}).catch((e) => ({ type: "failed", error: String(e) }))
+    // 要么给出要打开的 url（交宿主打开），要么直接失败并说明——不抛、不 spawn
+    if (r && r.url !== undefined) expect(typeof r.url).toBe("string")
+    else expect(r.type).toBe("failed")
+  }
+})
+
+test("import takes the shapes accounts come in, and drops only the bad line", async () => {
+  const tok = fakeJwt({ iss: "74350b", exp: Math.floor(Date.now() / 1000) + 3600 })
+  const hooks = await RaccoonAuthPlugin({ client: {} })
+  const ndjson = [tok, '{"token":"not-a-jwt"}', JSON.stringify({ access: tok })].join("\n")
+  const got = await hooks.auth.import([ndjson], {})
+  // 第 1 条裸 JWT 成功；第 2 条不是 JWT 只丢这一条；第 3 条与本批第 1 条重复
+  expect(got.filter((r) => r.type === "success")).toHaveLength(1)
+  const failed = got.filter((r) => r.type === "failed").map((r) => r.error).join(" | ")
+  expect(failed).toContain("第 2 条")
+  expect(failed).toContain("已存在")
+})
+
+test("import reads a version:1 container and refuses another provider's", async () => {
+  const tok = fakeJwt({ iss: "74350b", exp: Math.floor(Date.now() / 1000) + 3600 })
+  const hooks = await RaccoonAuthPlugin({ client: {} })
+  const ok = await hooks.auth.import([JSON.stringify({ provider: "raccoon", version: 1, accounts: [{ token: tok }] })], {})
+  expect(ok.filter((r) => r.type === "success")).toHaveLength(1)
+  const bad = await hooks.auth.import([JSON.stringify({ provider: "codar", version: 1, accounts: [{ token: tok }] })], {})
+  expect(bad[0].type).toBe("failed")
+})
+
+test("import says how many were left over instead of truncating silently", async () => {
+  const hooks = await RaccoonAuthPlugin({ client: {} })
+  const rows = []
+  for (let i = 0; i < 101; i++) rows.push(fakeJwt({ iss: "74350b", sub: "u" + i, exp: Math.floor(Date.now() / 1000) + 3600 }))
+  const got = await hooks.auth.import([JSON.stringify(rows)], {})
+  const last = got[got.length - 1]
+  expect(last.type).toBe("failed")
+  expect(last.error).toContain("还有 1 条")
+})
+
 test("the auth block carries everything the host reads", async () => {
   const hooks = await RaccoonAuthPlugin({ client: {} })
   expect(hooks.auth.checkin).toBeTypeOf("function")
