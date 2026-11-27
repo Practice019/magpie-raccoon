@@ -875,6 +875,26 @@ test("checkin preserves renewed tokens, claims once, and returns done on second 
 // magpie asks again at until, and falls back to the end of the Beijing day it
 // is in when the hook gives none: a check-in shortly after midnight would then
 // wait a day too long. The vendor's day turns at Beijing midnight, so say that.
+// A card draws its check-in row only for a plugin whose auth says everything
+// the host reads: this test pins the fields officeace and quwork both carry,
+// because a plugin missing one of them shows a card that cannot check in.
+test("the auth block carries everything the host reads", async () => {
+  const hooks = await RaccoonAuthPlugin({ client: {} })
+  expect(hooks.auth.checkin).toBeTypeOf("function")
+  expect(hooks.auth.usage).toBeTypeOf("function")
+  expect(hooks.auth.icon?.startsWith("data:image/")).toBe(true)
+  expect(hooks.auth.maxConcurrency).toBeGreaterThan(0)
+  expect(Array.isArray(hooks.auth.options)).toBe(true)
+  const keys = hooks.auth.options.map((o) => o.key)
+  expect(keys).toContain("checkinoff")
+  // every option is a boolean switch with a default, as the host's optionsOf reads
+  for (const o of hooks.auth.options) {
+    expect(o.key).toMatch(/^[a-z0-9_-]{1,40}$/)
+    expect(o.label).toBeTruthy()
+    expect(typeof o.default).toBe("boolean")
+  }
+})
+
 test("checkin tells the host when the vendor's day turns", async () => {
   const tok = fakeJwt({ iss: "74350b", exp: Math.floor(Date.now() / 1000) + 3600 })
   const today = _internal.beijingTodayKey()
