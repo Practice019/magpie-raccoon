@@ -961,16 +961,19 @@ async function performCheckIn(a, save) {
   // from historical bills or repeating popup grants, while still reporting an
   // onboarding grant that this call just claimed.
   if (!beforeKeys) {
+    const until = nextBeijingMidnightMs()
     if (onboardingPts > 0) {
       return {
         outcome: "claimed",
         credit: onboardingPts,
         message: `桌面端首次登录奖励 +${onboardingPts}`,
+        until,
       }
     }
     return {
       outcome: "done",
       message: "今日已签到",
+      until,
     }
   }
 
@@ -998,17 +1001,60 @@ async function performCheckIn(a, save) {
   }
 
   const totalCredit = newlyGranted
+  const until = nextBeijingMidnightMs()
   if (totalCredit > 0) {
     return {
       outcome: "claimed",
       credit: totalCredit,
+      ...streakOf(items, today),
       message: `${names.join(" + ") || "今日积分"} +${totalCredit}`,
+      until,
     }
   }
   return {
     outcome: "done",
+    ...streakOf(items, today),
     message: "今日已签到",
+    until,
   }
+}
+
+// The vendor's own day turns at Beijing midnight, and that is when magpie
+// may ask again: without it the host falls back to the end of the Beijing
+// day it is in, which is the same moment only when the check-in happened
+// before midnight — an account checked in at 00:30 would otherwise not be
+// asked again until the following midnight, a day late.
+function nextBeijingMidnightMs(nowMs = Date.now()) {
+  const hourMs = 3600_000
+  const shifted = nowMs + 8 * hourMs
+  const nextLocalMidnight = Math.floor(shifted / (24 * hourMs) + 1) * 24 * hourMs
+  return nextLocalMidnight - 8 * hourMs
+}
+
+// The run of days whose grant bills are unbroken, today last. The vendor's
+// bills carry each day's own grant, so the streak is read from them rather
+// than kept anywhere of our own: an account that missed a day has a gap and
+// the count restarts there. Days are Beijing dates, as beijingTodayKey says.
+function streakOf(items, today) {
+  const granted = new Set()
+  for (const item of Array.isArray(items) ? items : []) {
+    const pts = Math.floor(Number(item?.points) || 0)
+    if (pts <= 0) continue
+    const biz = String(item?.biz_type ?? "")
+    if (biz && biz !== "daily_grant" && biz !== "reward_grant") continue
+    const day = String(item?.created_at ?? "").slice(0, 10)
+    if (day) granted.add(day)
+  }
+  if (!granted.size) return {}
+  let streak = 0
+  let day = today
+  while (granted.has(day)) {
+    streak += 1
+    const d = new Date(day + "T00:00:00Z")
+    d.setUTCDate(d.getUTCDate() - 1)
+    day = d.toISOString().slice(0, 10)
+  }
+  return streak > 0 ? { streak } : {}
 }
 
 // ---- Sign-in flows ----------------------------------------------------------
@@ -1556,6 +1602,9 @@ export const _internal = {
   parseCatalog,
   FALLBACK_MODELS,
   catalogError: () => catalogLastError,
+  performCheckIn,
+  nextBeijingMidnightMs,
+  streakOf,
   parseCallbackInput,
   rewriteSseModel,
   beijingTodayKey,

@@ -872,6 +872,47 @@ test("checkin preserves renewed tokens, claims once, and returns done on second 
   expect(r2).toMatchObject({ outcome: "done" })
 })
 
+// magpie asks again at until, and falls back to the end of the Beijing day it
+// is in when the hook gives none: a check-in shortly after midnight would then
+// wait a day too long. The vendor's day turns at Beijing midnight, so say that.
+test("checkin tells the host when the vendor's day turns", async () => {
+  const tok = fakeJwt({ iss: "74350b", exp: Math.floor(Date.now() / 1000) + 3600 })
+  const today = _internal.beijingTodayKey()
+  const billItems = []
+  startServer({
+    "GET /api/web/office/v3/setting_info": () => {
+      if (!billItems.length) {
+        billItems.push({ bill_id: "d1", biz_type: "daily_grant", event_name: "每日积分发放", points: 300, created_at: `${today}T08:00:00+08:00` })
+      }
+      return Response.json({ code: 0, data: {} })
+    },
+    "POST /api/web/desktop/v1/login/points/grant": () => Response.json({ code: 0, data: { granted: false } }),
+    "GET /api/web/points/v1/bills": () => Response.json({ code: 0, data: { items: billItems } }),
+  })
+  const hooks = await RaccoonAuthPlugin({ client: {} })
+  const r = await hooks.auth.checkin(async () => ({ type: "oauth", access: tok, refresh: "r", expires: Date.now() + 3_600_000, onboardingSettled: true }))
+  expect(r.outcome).toBe("claimed")
+  // an epoch-ms moment that is exactly Beijing midnight, later than now
+  expect(typeof r.until).toBe("number")
+  expect(r.until).toBeGreaterThan(Date.now())
+  const beijing = new Date(r.until + 8 * 3600_000)
+  expect(beijing.toISOString().slice(11, 16)).toBe("00:00")
+})
+
+test("the streak counts unbroken Beijing days of grants, today last", () => {
+  const today = "2026-11-27"
+  const items = [
+    { points: 300, biz_type: "daily_grant", created_at: "2026-11-27T00:00:00+08:00" },
+    { points: 300, biz_type: "daily_grant", created_at: "2026-11-26T00:00:00+08:00" },
+    { points: 300, biz_type: "daily_grant", created_at: "2026-11-25T00:00:00+08:00" },
+    // a gap: 11-24 is missing, so the run stops at three
+    { points: 300, biz_type: "daily_grant", created_at: "2026-11-23T00:00:00+08:00" },
+    { points: -500, biz_type: "spend", created_at: "2026-11-27T09:00:00+08:00" },
+  ]
+  expect(_internal.streakOf(items, today)).toEqual({ streak: 3 })
+  expect(_internal.streakOf([], today)).toEqual({})
+})
+
 test("checkin returns failed instead of throwing when upstream errors", async () => {
   const validTok = fakeJwt({ iss: "74350b", exp: Math.floor(Date.now() / 1000) + 3600 })
   startServer({
