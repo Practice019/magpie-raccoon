@@ -989,7 +989,10 @@ test("the auth block carries everything the host reads", async () => {
   expect(hooks.auth.maxConcurrency).toBeGreaterThan(0)
   expect(Array.isArray(hooks.auth.options)).toBe(true)
   const keys = hooks.auth.options.map((o) => o.key)
-  expect(keys).toContain("checkinoff")
+  // CONTRACT 2-04: check-in and proxy granularity belongs to the host — the card
+  // already draws pluginCheckins and checkinOff. A plugin switch here would be a
+  // second control for the same decision.
+  for (const k of keys) expect(k).not.toMatch(/check.?in|proxy/)
   // every option is a boolean switch with a default, as the host's optionsOf reads
   for (const o of hooks.auth.options) {
     expect(o.key).toMatch(/^[a-z0-9_-]{1,40}$/)
