@@ -1,5 +1,8 @@
 # magpie-community plugins
 
+> 这是 magpie 插件仓库的 monorepo；**本插件在 [`packages/raccoon`](./packages/raccoon)**。改代码前先读 [AGENTS.md](./AGENTS.md)。
+
+
 [OpenCode](https://opencode.ai) provider plugins for coding-plan
 subscriptions and decision APIs, and [gateway middleware](#gateway-middleware),
 [gateway hooks](#gateway-hooks), [routing strategies](#routing-strategies), [tools for every
@@ -61,6 +64,11 @@ vendor service and makes its requests. The packages work in OpenCode and in
 
 Decision providers are used through magpie's classifiers and `/v1/systemone`;
 see their package READMEs for client compatibility.
+
+
+```
+供应商   raccoon（模型名 raccoon/<id>）
+```
 
 ## Gateway middleware
 
