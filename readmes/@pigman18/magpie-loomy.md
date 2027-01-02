@@ -90,8 +90,21 @@ magpie provider on loomy
   - 先读 `points-summary` 的 `dailyCheckIn`；
   - `status=available` 时调用 `POST /api/workspace/points/daily-check-in`，body `{"businessDate":"YYYY-MM-DD"}`；
   - 成功返回 `claimed`（带 `credit`），已签到返回 `done`；
-  - 遇到人机验证（`FREE_REWARD_VERIFICATION_REQUIRED`）返回 `failed` 并提示到客户端或官网签到，不伪造成功；
+  - 遇到人机验证（`FREE_REWARD_VERIFICATION_REQUIRED`）返回 magpie 官方的 `captcha` 结果类型，并提示去 magpie「供应商 → 讯飞 Loomy」里的「Loomy 签到」面板完成验证，不伪造成功；
   - 旧接口 `loomyad /api/v1/points/first-login` 已失效，插件不再调用。
+- **「Loomy 签到」面板**（供应商编辑弹窗内嵌，`magpie.panels` 的 `provider` 槽位；默认服务端口 `127.0.0.1:3488`，插件选项 `port` 可改；**不声明 `magpie.page`/`magpie.actions`，左侧栏没有页签**）：
+  - 界面按 [docs/原型图/V4-极简表格.html](./docs/原型图/V4-极简表格.html) 实现：顶栏「今日已签到 X/Y」+「一键签到（N）」+「刷新」，下面 5 列极简表格（账号 / 状态 / 每日剩余 / 永久 / 操作）；没有标题头、页脚和筛选按钮（面板区块标题「Loomy 签到 + 包名」由 magpie 自己画，插件去不掉）；
+  - 「一键签到（N）」依次处理所有已登录且今日未签到的账号（也可点某行的「签到」单个处理）；某账号需要人机验证时起验证窗口并继续后面的账号，结束后汇总「成功 / 待验证 / 失败」；验证中的行状态显示「验证中…」/「等待验证」，操作列变成「重新打开」；结果提示显示在顶栏下方一行；
+  - 主题与间距：`boot.js` 把 magpie `hello` 的主题（`dark` + `tokens`）通过 URL 参数 `t=` 带入本地页面，`app.js` 写成 `--magpie-*` 变量并监听父窗口 `theme` 事件实时切换；CSS 优先用 `var(--magpie-*, 自带调色板)`。面板模式（`?panel=1`）用 `var(--magpie-card)` 铺底并留 `10px 12px 12px` 内边距（真实 magpie 的 WebView 里透明 iframe 会露白，所以不再靠透明）。
+  - **打开方式**：供应商列表点「讯飞 Loomy」→ 编辑弹窗里「高级」上方的「Loomy 签到」区块（`magpie.panels: [{slot: "provider", file: "page/panel.html", title/titles}]`；magpie 0.1.8257 只把 provider 槽位面板注入"提供该 provider 的插件"对应的供应商编辑器）。`page/panel.html` 是带路页（bridge + `boot.js`），在 `await magpie.ready` 之后按 bridge 给 `<html>` 加的 `data-magpie-panel` 判断是否面板（magpie 页面 CSP 拦内联脚本，不能在页面里打标记）→ 跳到本地服务并带 `?panel=1`（透明底、无内边距），用 `{magpie:1, method:"size", params:{height}}` 把内容高度回报给 magpie 的 `pluginpages.js`（上限 2400px，框随内容自动拉长）。它不是塞进 magpie 原生账号行的按钮；
+  - **用量卡「去验证签到」按钮**：magpie 声明 `input.magpie.cardActions` 时，`auth.usage` 为今日未签到的账号在顶层返回 `actions: [{ id: "checkin-verify", label: "Verify & check in", labels: { zh: "去验证签到" } }]`，由 `auth.action` 处理——点击后在插件宿主进程里直接走签到 / 隔离验证窗口（今日已签到返回文案；需验证时打开窗口并立即返回「已在独立窗口打开验证页」）。按钮出现在**用量页的 Loomy 用量卡 / 菜单栏面板**上，**不在**供应商编辑弹窗的「立即签到」菜单里；老版本 magpie 不返回 actions；
+  - magpie 内置的「立即签到 → 选账号」菜单是 magpie 通用签到 UI（`CheckinAccounts` 只含账号标识、不含签到状态，插件无法过滤），且对 Loomy 这类非 recheck 插件当天记录为 `captcha` 后再点只会重放旧文案、不会重新调用 `auth.checkin`；要真正补签/过验证请用面板或用量卡按钮。
+  - 面板 / 用量卡按钮里的「签到」直接调签到接口；返回 `FREE_REWARD_VERIFICATION_REQUIRED {verificationId, captchaId, expiresAt}` 时起一次性隔离 Chromium 小窗打开 `/verify?t=<token>`，页面加载极验 GeeTest v4（`initGeetest4({captchaId, product:"bind", language:"zho", https:true, apiServers:["gcaptcha4.geetest.com"]})`，与 Loomy 2.0.2 客户端 `createCaptchaWindow` 相同），用户完成后由插件宿主调 `POST /api/workspace/points/reward-verification/verify`，再带 `X-Loomy-Reward-Verification: <verificationId>` 重试 `daily-check-in`，成功后自动关窗（2027-01-02 实测「豪猪不是猪」账号 +2000 积分）。页面签到成功后不改写 `plugin-checkin.json`，magpie 下一次签到检查读到 `claimed` 会自己把记录更新为 `done`（实测 20:49 已更新）；
+  - 安全边界：只监听 `127.0.0.1`；Host 白名单；`/api/accounts`、`/api/checkin`、`/api/session`、`/api/reopen` 需页面注入的口令 `x-loomy-checkin-key`（`/api/ping` 免口令）；`/api/verify` 用一次性会话 token 且只接受本服务自身来源；并发重复提交只处理一次；凭据只在宿主进程读取，不出现在响应里；
+  - 极验的 `geevisit.com` 备用 CDN 需在验证页 CSP 中放行（只有 `geetest.com` 时验证页会卡在“正在加载”）；无头浏览器里极验不完成加载，实测请用有界面浏览器；
+  - 仅支持本机桌面窗口（`magpie web` 远程访问未支持：服务只认 127.0.0.1 的 Host/Origin）；magpie 重启插件宿主会让进行中的验证会话作废，页面遇口令变化（401）会自动重载；用户手动关掉验证窗口后界面会提示可重新打开。
+  - 本地调试：`node scripts/page-service.mjs [--port 3488]` 单独起服务后浏览器打开 `http://127.0.0.1:3488/` 即可（同一界面，`?panel=1` 为内嵌模式）；从本机源码安装：`magpie plugin add C:\code\magpie-loomy`。它会在 `plugins.json` 里新增一个本地目录条目（不会自动顶掉之前装的远端/其它条目）；装过远端版本的先用 `magpie plugin rm <旧 spec>` 移除，避免同一个 `loomy` provider 出现两个条目。改完源码后重新加载插件（如 `magpie plugin options C:\code\magpie-loomy '{"port":3488}'`）才会生效。
+  - 端口占用重试：magpie 重启/交接宿主时旧进程可能短暂占着 3488，新宿主里 `LoomyCheckinPageService` 遇 `EADDRINUSE` 不阻塞加载（立即返回 `{}`），转后台每 2 秒重试绑定、最多 60 次（实测端口被占时 2ms 返回，释放后约 2 秒绑定成功）；其它错误记日志放弃。
 - 在 magpie 的 **设置 → 用量 → 插件** 中开启该账号的签到后，magpie 会每天调用一次。额度查询与签到时也会顺带预热设备令牌（不阻塞钩子返回）。
 
 ## 常见问题
@@ -109,12 +122,13 @@ magpie provider on loomy
 安装 Chrome / Edge 等 Chromium 内核浏览器后重试。
 
 **每日签到失败 / 需要人机验证？**
-遇到 `FREE_REWARD_VERIFICATION_REQUIRED` 需要到 Loomy 客户端或官网手动签到。
+遇到 `FREE_REWARD_VERIFICATION_REQUIRED` 时，打开 magpie「供应商 → 讯飞 Loomy」编辑弹窗里的「Loomy 签到」面板，点对应账号的「立即签到」，在弹出的一次性隔离小窗里完成极验安全验证即可自动签到（也可以在 Loomy 客户端手动签到）。
 
 ## 开发 / 测试
 
 ```bash
 node --test tests/*.test.mjs
+node scripts/page-service.mjs [--port 3488]  # 单独启动「Loomy 签到」面板的本地服务（浏览器打开调试）
 node scripts/smoke.mjs                       # 已登录账号 → 模型请求 → 积分查询（消耗 1 积分）
 node scripts/smoke.mjs --prompt "只回复 OK" --model deepseek-v4.1-flash-1214
 node scripts/token-timing.mjs                # 设备令牌冷/热耗时探针

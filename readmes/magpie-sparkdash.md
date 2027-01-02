@@ -17,8 +17,8 @@ magpie stops standing in an engine's queue when other clients have filled it.
 [![release](https://img.shields.io/github/v/release/G36maid/magpie-sparkdash?style=flat-square)](https://github.com/G36maid/magpie-sparkdash/releases)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
 [![sparkDash](https://img.shields.io/badge/sparkDash-%E2%89%A52.31-orange?style=flat-square)](https://github.com/MiaAI-Lab/sparkDash)
-[![magpie](https://img.shields.io/badge/magpie-community%20plugin-8A2BE2?style=flat-square)](https://github.com/magpie-community/plugins)
-[![tests](https://img.shields.io/badge/tests-75%20checks-success?style=flat-square)](test/)
+[![magpie](https://img.shields.io/badge/magpie-plugin-8A2BE2?style=flat-square)](https://usemagpie.ai/docs/plugins#publish)
+[![tests](https://img.shields.io/badge/tests-101%20checks-success?style=flat-square)](test/)
 
 </div>
 
@@ -37,31 +37,30 @@ sensor. This plugin is the sensor:
 | queueing | `100 + 25 × waiting` | cloud candidates lead, at once |
 | queue empties | `0` | spark leads again, next turn |
 
-Nothing is rejected and the engine is never touched: local-only jobs that
-*want* to queue keep queueing exactly as before. When sparkDash and the engines
-are both unreachable, the plugin retracts its reports and magpie routes as it
-would without the plugin (fail-open).
+Nothing is rejected and the engine is never touched. Local jobs keep queueing;
+when sparkDash and the engines are unreachable, reports retract and routing
+fails open. If another candidate can answer, magpie can hand off instead of
+waiting in the engine's queue.
 
 ## Quick start
 
 ### GUI *(recommended)*
 
-`magpie-sparkdash` is listed in [magpie's community plugins](https://github.com/magpie-community/plugins):
+1. Open magpie → **Plugins**, search for **`magpie-sparkdash`**, and install it.
+2. Sign in with a **sparkDash URL**, plus an optional **Engine URL** for engines that the dash can't address directly.
+3. Enable **Busy models last** in magpie (`"busyLoad": 50` is a good default), then select `sparkdash/<model>` or add it to a routing group.
 
-1. Open magpie → **Providers → Add provider**, search for **`magpie-sparkdash`**, and install it.
-2. Sign in with your **sparkDash URL** (plus an optional **Engine URL** when the dash's addresses aren't directly reachable).
-3. Turn on **Busy models last** in magpie's Settings (`"busyLoad": 50` is a good default) and pick `sparkdash/<model>` in an agent or a routing group.
-
-Installing from npm lets magpie keep the plugin **automatically updated** — you can also check and update it directly in the GUI.
+The plugin is an unofficial GitHub/npm package (`magpie-plugin`) rather than a package maintained in magpie-community/plugins.
 
 ### CLI
 
 ```bash
-magpie plugin add magpie-sparkdash          # from npm (supports automatic updates)
+magpie plugin add magpie-sparkdash          # from npm (enable Automatic updates if wanted)
 magpie plugin login magpie-sparkdash        # asks for your sparkDash URL (+ optional engine URL)
 ```
 
-For development or unreleased commits, you can still install from GitHub (`magpie plugin add github:G36maid/magpie-sparkdash`) or a local path, though npm is recommended for automatic updates.
+For development or unreleased commits, install from GitHub or a local path:
+`magpie plugin add github:G36maid/magpie-sparkdash`. Third-party npm packages update only when **Automatic updates** is enabled.
 
 > **⚠️ Trust** — the dash decides what your fleet looks like and where prompts
 > go whenever the engine field is empty. Point the plugin only at a dash you
@@ -106,9 +105,13 @@ never freezes wrong numbers in.
 }
 ```
 
-The provider editor's switches:
+This object can also be edited in magpie's **Plugins → Options** JSON editor.
 
-- **Report queue depth as load** — off: plain provider, no load reporting.
+The provider editor's switches (the two fleet-wide ones sit at the top, under
+the accounts):
+
+- **Report queue depth as load** — off: plain provider, no load reporting (and
+  no within-turn queue handoff).
 - **Lane-based load** — load = the engine's serving lanes in use
   (100 × (running + waiting) ÷ lanes) instead of the queue-only scale.
 - **Show fleet state as a model tag** — engine count (`2×`), lanes in use
@@ -116,17 +119,19 @@ The provider editor's switches:
 
 ## Compatibility
 
-Built and tested against **sparkDash 2.91**; **≥ 2.31** signs in and reports
-load — an older dash fails the sign-in with a clear message. Any
-OpenAI-compatible engine on a monitored port works (TensorFold answers
-`owned_by: tensorfold`); a missing `/health` degrades gracefully, minus the
-queue depth. A dash token (`SPARKDASH_TOKEN`) rides as `?token=…`, which
-sparkDash reads on purpose because a browser socket cannot set headers.
+Tested with live sparkDash **2.91** and updated for **2.95**. Dash **≥ 2.31** is
+supported. OpenAI-compatible engines on monitored ports work, including
+TensorFold, vLLM, llama.cpp, llama-swap, SGLang and Ollama. If an engine is
+missing `/health`, queue depth is limited to what sparkDash reports.
+
+A dash token (`SPARKDASH_TOKEN`) can be supplied as `?token=…`. Targets
+magpie plugin API **0.1.8301+**, including account-scoped load reports,
+provider model tags, busy-last routing and live provider options.
 
 ## Testing
 
 ```bash
-npm test    # zero dependencies: 75 checks against in-process mock engine + dash
+npm test    # zero dependencies: 101 checks against in-process mock engine + dash
 ```
 
 ## Sources
